@@ -1,0 +1,20 @@
+{
+  "name": "ilovescore-omr",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Leitor de partituras em PDF e imagem do ILoveScore: roda no navegador e devolve MusicXML. Programa separado do site, sob AGPL-3.0.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "models": "node fetch-models.mjs"
+  },
+  "dependencies": {
+    "fflate": "^0.8.3",
+    "homr-web": "0.6.3",
+    "pdfjs-dist": "5.7.284"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}
