@@ -27,7 +27,7 @@ writeFileSync(join(out, 'index.html'), `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><title>Leitor de partituras ILoveScore</title></head>
 <body>
 <!-- Leitor de partituras do ILoveScore: software livre sob AGPL-3.0.
-     Código-fonte: ${process.env.OMR_SOURCE_URL ?? 'veja omr/README.md'} · Licença: LICENSE.txt · homr-web: https://github.com/jymen/homr-web -->
+     Código-fonte: ${process.env.OMR_SOURCE_URL ?? 'https://github.com/LuizzFBarbosa/ilovescore-omr'} · Licença: LICENSE.txt · homr-web: https://github.com/jymen/homr-web -->
 <script type="module" src="./reader.js"></script>
 </body></html>
 `)

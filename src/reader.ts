@@ -41,7 +41,8 @@ async function canvasToPng(canvas: HTMLCanvasElement | OffscreenCanvas): Promise
 
 /** Cada página do PDF vira uma imagem PNG com fundo branco. */
 async function* pdfPages(data: ArrayBuffer, maxPages: number, onPage: (n: number, total: number) => void) {
-  const doc = await pdfjs.getDocument({ data }).promise
+  const task = pdfjs.getDocument({ data })
+  const doc = await task.promise
   const total = Math.min(doc.numPages, maxPages)
   try {
     for (let n = 1; n <= total; n++) {
@@ -60,7 +61,7 @@ async function* pdfPages(data: ArrayBuffer, maxPages: number, onPage: (n: number
       page.cleanup()
     }
   } finally {
-    await doc.destroy()
+    await task.destroy()
   }
 }
 

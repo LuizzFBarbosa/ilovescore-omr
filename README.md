@@ -54,7 +54,7 @@ tablatura.
 
 ## Obrigação da AGPL
 
-Quem usa o site recebe este leitor, então o código-fonte desta pasta precisa estar disponível
-publicamente. Publique `omr/` num repositório público (por exemplo `ilovescore-omr`) e defina
-`OMR_SOURCE_URL` no build para que o link apareça em `/omr/index.html`. O código do homr-web sem
+Quem usa o site recebe este leitor, então o código-fonte desta pasta fica público em
+https://github.com/LuizzFBarbosa/ilovescore-omr (link em `/omr/index.html`). Ao mudar esta pasta,
+envie as mesmas mudanças para lá. O código do homr-web sem
 alterações já está em https://github.com/jymen/homr-web.
