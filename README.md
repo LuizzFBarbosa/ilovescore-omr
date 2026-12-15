@@ -38,15 +38,14 @@ npm run omr:models   # baixa os modelos para public/omr/models/ (para testar loc
 
 ## Modelos em produção
 
-Para não servir 190 MB pelo site, hospede os modelos num repositório de modelos do Hugging Face
-(gratuito e com CORS):
+Os modelos ficam no repositório público
+[Luizzfbarbosa/ilovescore-omr-models](https://huggingface.co/Luizzfbarbosa/ilovescore-omr-models)
+do Hugging Face (gratuito e com CORS), em subpastas `<sha256>/<arquivo>.onnx`. O site usa esse
+endereço por padrão. Para usar outro lugar, defina `NEXT_PUBLIC_OMR_MODELS_URL`, por exemplo
+`/omr/models/` depois de `npm run omr:models`.
 
-1. Rode `npm run omr:models -- ./modelos` para baixar e conferir os arquivos (SHA-256).
-2. Crie um repositório de modelos no Hugging Face e envie a pasta `modelos/` mantendo as subpastas
-   (`<sha256>/<arquivo>.onnx`).
-3. Na Vercel, defina `NEXT_PUBLIC_OMR_MODELS_URL=https://huggingface.co/<usuário>/<repo>/resolve/main/`.
-
-Sem essa variável, o leitor busca os modelos em `/omr/models/`.
+Para atualizar os modelos: `npm run omr:models -- ./modelos` baixa e confere tudo (SHA-256). Depois,
+envie a pasta `modelos/` ao repositório do Hugging Face, mantendo as subpastas.
 
 Três desses modelos são de OCR (RapidOCR, Apache-2.0) e vêm do pacote `rapidocr` 3.9.2 do PyPI. O
 leitor roda com `ocr: false`, mas o reconhecedor de texto ainda é usado para conferir se uma pauta é
