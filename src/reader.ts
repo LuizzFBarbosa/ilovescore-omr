@@ -1,12 +1,15 @@
 // Leitor de partituras do ILoveScore (programa separado, AGPL-3.0).
 // Roda numa página própria (/omr/index.html), carregada pelo site num iframe.
-// Recebe um PDF ou imagem, desenha cada página com o pdf.js e lê as notas com o
-// homr-web (reconhecimento óptico de música no navegador), devolvendo MusicXML.
+// Recebe um PDF ou imagem, desenha cada página com o pdf.js e lê as notas, devolvendo MusicXML.
+// PDF feito em programa de partitura (LilyPond, MuseScore...): as notas são lidas dos próprios
+// símbolos gravados no PDF (src/vector), uma a uma, com conferência de cada compasso.
+// PDF escaneado ou foto: reconhecimento pela imagem com o homr-web.
 
 import { createRecognizer, type Recognizer, type RecognizeResult } from 'homr-web'
 import * as pdfjs from 'pdfjs-dist'
 import { mergePages } from './merge'
 import type { FromReader, PageResult, ToReader } from './protocol'
+import { newVectorState, readVectorPage } from './vector'
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('./pdf.worker.mjs', location.href).href
 
@@ -77,7 +80,8 @@ async function readImageAt(page: pdfjs.PDFPageProxy, side: number) {
 
 /** Cada página do PDF vira uma imagem PNG com fundo branco. */
 async function* pdfPages(data: ArrayBuffer, maxPages: number, onPage: (n: number, total: number) => void) {
-  const task = pdfjs.getDocument({ data })
+  // fontExtraProperties: o leitor vetorial precisa do arquivo de cada fonte para saber o nome dos símbolos
+  const task = pdfjs.getDocument({ data, fontExtraProperties: true })
   const doc = await task.promise
   const total = Math.min(doc.numPages, maxPages)
   try {
@@ -88,13 +92,16 @@ async function* pdfPages(data: ArrayBuffer, maxPages: number, onPage: (n: number
       const image = await canvasToPng(canvas)
       darken(ctx, canvas.width, canvas.height)
       const readImage = await canvasToPng(canvas)
-      yield { image, readImage, reread: (side: number) => readImageAt(page, side), width: canvas.width, height: canvas.height, total, pdfPages: doc.numPages }
+      yield { page, image, readImage, reread: (side: number) => readImageAt(page, side), width: canvas.width, height: canvas.height, total, pdfPages: doc.numPages }
       page.cleanup()
     }
   } finally {
     await task.destroy()
   }
 }
+
+/** Páginas lidas por padrão (o leitor vetorial é rápido; o de imagem leva alguns segundos por página). */
+const MAX_PAGES = 60
 
 /** Tamanhos para ler de novo uma página de piano em que algum sistema ficou com uma pauta só. */
 const RETRY_SIDES = [2600, 2400]
@@ -136,11 +143,12 @@ async function read(req: Extract<ToReader, { type: 'omr:read' }>) {
   let backend: string | undefined
   try {
     const isPdf = req.file.type === 'application/pdf' || /\.pdf$/i.test(req.name)
-    const r = await getRecognizer()
-    backend = r.backend
     let piano = false
     type PageImage = { image: Blob; readImage?: Blob; reread?: (side: number) => Promise<Blob>; width: number; height: number }
     const readPage = async ({ readImage, reread, ...img }: PageImage, page: number, total: number) => {
+      // os modelos (~190 MB) só são baixados quando alguma página precisa do reconhecimento pela imagem
+      const r = await getRecognizer()
+      backend = r.backend
       const recognize = (image: Blob) =>
         r.recognizePage(image, {
           ocr: false,
@@ -188,6 +196,7 @@ async function read(req: Extract<ToReader, { type: 'omr:read' }>) {
           staves: res.staves.map((s) => ({ ...s })),
           noteColumns: res.noteColumns ? [...res.noteColumns] : undefined,
           crop: res.crop,
+          engine: 'image',
         })
       } else {
         pages.push({ page, ...img, ok: false, error: ERRORS[res.error] ?? `falha na leitura (${res.error})` })
@@ -196,10 +205,35 @@ async function read(req: Extract<ToReader, { type: 'omr:read' }>) {
     }
     if (isPdf) {
       const data = await req.file.arrayBuffer()
-      for await (const img of pdfPages(data, req.maxPages ?? 8, (n, total) =>
+      const vector = newVectorState()
+      for await (const img of pdfPages(data, req.maxPages ?? MAX_PAGES, (n, total) =>
         post({ type: 'omr:progress', id: req.id, page: n, pages: total, stage: 'pdf', fraction: 0 }),
       )) {
-        await readPage(img, pages.length + 1, img.total)
+        const n = pages.length + 1
+        post({ type: 'omr:progress', id: req.id, page: n, pages: img.total, stage: 'reading', fraction: 0 })
+        // primeiro, os símbolos gravados no PDF; se a página não tiver (escaneada), a imagem
+        let vec: Awaited<ReturnType<typeof readVectorPage>> = null
+        try {
+          vec = await readVectorPage(img.page, pdfjs.OPS, vector)
+        } catch (e) {
+          console.warn('leitura vetorial falhou na página', n, e)
+        }
+        if (ac.signal.aborted) throw new Error(ERRORS.cancelled)
+        if (vec) {
+          pages.push({
+            page: n,
+            image: img.image,
+            width: img.width,
+            height: img.height,
+            ok: true,
+            musicXml: vec.musicXml,
+            staves: vec.staves,
+            noteColumns: vec.noteColumns,
+            crop: { x0: 0, y0: 0, x1: 1, y1: 1 },
+            engine: 'vector',
+            checks: { heads: vec.heads, notes: vec.notes, measures: vec.measures.map(({ system, position, ok, problem }) => ({ system, position, ok, problem })) },
+          })
+        } else await readPage(img, n, img.total)
       }
     } else {
       await readPage(await imagePage(req.file), 1, 1)

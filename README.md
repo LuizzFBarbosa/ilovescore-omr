@@ -10,6 +10,22 @@ navegador do [homr](https://github.com/liebharc/homr), um reconhecedor óptico d
 **Licença: AGPL-3.0** ([LICENSE](LICENSE)), a mesma do homr e do homr-web. Somente esta pasta
 `omr/` é coberta pela AGPL. O restante do repositório não é.
 
+## Duas formas de ler
+
+1. **PDF feito em programa de partitura** (LilyPond, MuseScore, Finale, Dorico...): as notas são
+   lidas dos próprios símbolos gravados no PDF (`src/vector/`). Cada cabeça de nota, acidente,
+   clave e pausa é um glifo de fonte com nome e posição exatos; hastes, barras de colcheia e
+   barras de compasso são retângulos. Nenhuma nota é adivinhada: cada cabeça de nota desenhada vira
+   uma nota, e cada compasso é conferido (a soma das durações de cada voz tem que dar a fórmula de
+   compasso, e a ordem no papel tem que bater com a ordem no tempo). Os compassos que não fecham
+   vêm marcados em `checks` para o aluno conferir. Não baixa modelos e lê dezenas de páginas em
+   segundos.
+2. **PDF escaneado ou foto**: reconhecimento pela imagem com o homr-web (abaixo). Os modelos só são
+   baixados quando alguma página precisa dele.
+
+Para conferir a leitura vetorial de um PDF sem abrir o site: `node check-pdf.mjs partitura.pdf`
+(depois de `npm ci`).
+
 ## Como funciona
 
 ```

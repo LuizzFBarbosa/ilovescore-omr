@@ -8,7 +8,7 @@ export interface ReadRequest {
   file: Blob
   /** nome do arquivo, para saber se é PDF */
   name: string
-  /** no máximo quantas páginas ler (padrão 8) */
+  /** no máximo quantas páginas ler (padrão 60) */
   maxPages?: number
 }
 
@@ -46,6 +46,22 @@ export interface PageResult {
   /** x (0 a 1) da cabeça de cada <note> do MusicXML da página, ou null */
   noteColumns?: (number | null)[]
   crop?: { x0: number; y0: number; x1: number; y1: number }
+  /**
+   * como a página foi lida: 'vector' = pelos símbolos gravados no PDF (partitura feita em programa,
+   * leitura exata); 'image' = reconhecimento pela imagem (PDF escaneado ou foto)
+   */
+  engine?: 'vector' | 'image'
+  /** conferência da leitura vetorial: cabeças de nota no PDF, notas lidas e cada compasso */
+  checks?: PageChecks
+}
+
+export interface PageChecks {
+  /** cabeças de nota desenhadas na página */
+  heads: number
+  /** notas lidas (devem ser iguais às cabeças: nenhuma pulada) */
+  notes: number
+  /** cada compasso da página, na ordem; `ok` = as durações de cada voz fecham a fórmula de compasso */
+  measures: { system: number; position: number; ok: boolean; problem?: string }[]
 }
 
 export interface ResultMessage {
