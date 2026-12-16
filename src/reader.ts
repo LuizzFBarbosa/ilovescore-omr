@@ -39,6 +39,42 @@ async function canvasToPng(canvas: HTMLCanvasElement | OffscreenCanvas): Promise
   return new Promise((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error('falha ao gerar a imagem'))), 'image/png'))
 }
 
+/**
+ * Só para a leitura: todo pixel que não é quase branco vira preto. O pdf.js desenha
+ * as linhas finas da pauta em cinza claro, e com elas assim o homr deixa de ver
+ * algumas pautas e junta as duas mãos numa só. A imagem mostrada continua a original.
+ */
+function darken(ctx: CanvasRenderingContext2D, width: number, height: number) {
+  const img = ctx.getImageData(0, 0, width, height)
+  const d = img.data
+  for (let i = 0; i < d.length; i += 4) {
+    const v = Math.min(d[i], d[i + 1], d[i + 2]) < 235 ? 0 : 255
+    d[i] = d[i + 1] = d[i + 2] = v
+  }
+  ctx.putImageData(img, 0, 0)
+}
+
+/** Desenha a página com o lado maior em `side` pixels, sobre fundo branco. */
+async function renderPage(page: pdfjs.PDFPageProxy, side: number) {
+  const v1 = page.getViewport({ scale: 1 })
+  const viewport = page.getViewport({ scale: side / Math.max(v1.width, v1.height) })
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(viewport.width)
+  canvas.height = Math.round(viewport.height)
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!
+  ctx.fillStyle = '#fff'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+  await page.render({ canvas, canvasContext: ctx, viewport }).promise
+  return { canvas, ctx }
+}
+
+/** Só a imagem escurecida, para ler de novo a página em outro tamanho. */
+async function readImageAt(page: pdfjs.PDFPageProxy, side: number) {
+  const { canvas, ctx } = await renderPage(page, side)
+  darken(ctx, canvas.width, canvas.height)
+  return canvasToPng(canvas)
+}
+
 /** Cada página do PDF vira uma imagem PNG com fundo branco. */
 async function* pdfPages(data: ArrayBuffer, maxPages: number, onPage: (n: number, total: number) => void) {
   const task = pdfjs.getDocument({ data })
@@ -48,21 +84,24 @@ async function* pdfPages(data: ArrayBuffer, maxPages: number, onPage: (n: number
     for (let n = 1; n <= total; n++) {
       onPage(n, total)
       const page = await doc.getPage(n)
-      const v1 = page.getViewport({ scale: 1 })
-      const viewport = page.getViewport({ scale: PAGE_SIDE / Math.max(v1.width, v1.height) })
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.round(viewport.width)
-      canvas.height = Math.round(viewport.height)
-      const ctx = canvas.getContext('2d')!
-      ctx.fillStyle = '#fff'
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
-      await page.render({ canvas, canvasContext: ctx, viewport }).promise
-      yield { image: await canvasToPng(canvas), width: canvas.width, height: canvas.height, total, pdfPages: doc.numPages }
+      const { canvas, ctx } = await renderPage(page, PAGE_SIDE)
+      const image = await canvasToPng(canvas)
+      darken(ctx, canvas.width, canvas.height)
+      const readImage = await canvasToPng(canvas)
+      yield { image, readImage, reread: (side: number) => readImageAt(page, side), width: canvas.width, height: canvas.height, total, pdfPages: doc.numPages }
       page.cleanup()
     }
   } finally {
     await task.destroy()
   }
+}
+
+/** Tamanhos para ler de novo uma página de piano em que algum sistema ficou com uma pauta só. */
+const RETRY_SIDES = [2600, 2400]
+
+/** Quantos sistemas da página têm notas só na pauta de cima. */
+function systemsWithOneHand(xml: string): number {
+  return xml.split('new-system').filter((s) => s.includes('<note') && !s.includes('<staff>2</staff>')).length
 }
 
 /** Foto ou imagem: achata a transparência sobre branco, como o homr espera. */
@@ -99,20 +138,57 @@ async function read(req: Extract<ToReader, { type: 'omr:read' }>) {
     const isPdf = req.file.type === 'application/pdf' || /\.pdf$/i.test(req.name)
     const r = await getRecognizer()
     backend = r.backend
-    const readPage = async (img: { image: Blob; width: number; height: number }, page: number, total: number) => {
-      const res: RecognizeResult = await r.recognizePage(img.image, {
-        ocr: false,
-        signal: ac.signal,
-        onProgress: (p) => {
-          if (p.stage === 'models') {
-            post({ type: 'omr:progress', id: req.id, page, pages: total, stage: 'models', fraction: p.total ? p.done / p.total : 0, loadedMb: Math.round(p.done / 1e6), totalMb: Math.round(p.total / 1e6) })
-          } else {
-            post({ type: 'omr:progress', id: req.id, page, pages: total, stage: 'reading', fraction: p.total ? p.done / p.total : 0 })
-          }
-        },
-      })
+    let piano = false
+    type PageImage = { image: Blob; readImage?: Blob; reread?: (side: number) => Promise<Blob>; width: number; height: number }
+    const readPage = async ({ readImage, reread, ...img }: PageImage, page: number, total: number) => {
+      const recognize = (image: Blob) =>
+        r.recognizePage(image, {
+          ocr: false,
+          signal: ac.signal,
+          onProgress: (p) => {
+            if (p.stage === 'models') {
+              post({
+                type: 'omr:progress',
+                id: req.id,
+                page,
+                pages: total,
+                stage: 'models',
+                fraction: p.total ? p.done / p.total : 0,
+                loadedMb: Math.round(p.done / 1e6),
+                totalMb: Math.round(p.total / 1e6),
+              })
+            } else {
+              post({ type: 'omr:progress', id: req.id, page, pages: total, stage: 'reading', fraction: p.total ? p.done / p.total : 0 })
+            }
+          },
+        })
+      let res: RecognizeResult = await recognize(readImage ?? img.image)
       if (res.ok) {
-        pages.push({ page, ...img, ok: true, musicXml: res.musicXml, staves: res.staves.map((s) => ({ ...s })), noteColumns: res.noteColumns ? [...res.noteColumns] : undefined, crop: res.crop })
+        piano ||= res.musicXml.includes('<staff>2</staff>')
+        // O homr às vezes não acha uma das pautas de um sistema de piano e lê só a outra;
+        // em outro tamanho de imagem ele costuma achar. Fica a leitura com menos falhas.
+        let missing = piano && reread ? systemsWithOneHand(res.musicXml) : 0
+        for (const side of RETRY_SIDES) {
+          if (!missing || !reread) break
+          const again = await recognize(await reread(side))
+          if (!again.ok && (again.error === 'cancelled' || again.error === 'timeout')) throw new Error(ERRORS[again.error])
+          const left = again.ok ? systemsWithOneHand(again.musicXml) : Infinity
+          if (left < missing) {
+            res = again
+            missing = left
+          }
+        }
+      }
+      if (res.ok) {
+        pages.push({
+          page,
+          ...img,
+          ok: true,
+          musicXml: res.musicXml,
+          staves: res.staves.map((s) => ({ ...s })),
+          noteColumns: res.noteColumns ? [...res.noteColumns] : undefined,
+          crop: res.crop,
+        })
       } else {
         pages.push({ page, ...img, ok: false, error: ERRORS[res.error] ?? `falha na leitura (${res.error})` })
         if (res.error === 'cancelled' || res.error === 'timeout') throw new Error(ERRORS[res.error])
@@ -120,7 +196,9 @@ async function read(req: Extract<ToReader, { type: 'omr:read' }>) {
     }
     if (isPdf) {
       const data = await req.file.arrayBuffer()
-      for await (const img of pdfPages(data, req.maxPages ?? 8, (n, total) => post({ type: 'omr:progress', id: req.id, page: n, pages: total, stage: 'pdf', fraction: 0 }))) {
+      for await (const img of pdfPages(data, req.maxPages ?? 8, (n, total) =>
+        post({ type: 'omr:progress', id: req.id, page: n, pages: total, stage: 'pdf', fraction: 0 }),
+      )) {
         await readPage(img, pages.length + 1, img.total)
       }
     } else {
